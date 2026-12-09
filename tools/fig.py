@@ -58,3 +58,37 @@ for name,(p,hi,sh,ex) in G.items():
     if ex=='B': extra=f'<ellipse cx="112" cy="160" rx="22" ry="9" fill="{ACC}" opacity=".35"/><text x="150" y="40" text-anchor="middle" font-family="sans-serif" font-size="18" fill="{INK}">Breathe into the belly</text>'
     if name in ('Kegel-0','Breathing-0'): extra+=f'<text x="150" y="40" text-anchor="middle" font-family="sans-serif" font-size="18" fill="{INK}">Relax</text>'
     open(f'{out}/{name}.svg','w').write(svg(fig(p,hi)+extra,sh))
+
+# v3 drawings
+WALL=f'<rect x="214" y="20" width="10" height="164" fill="#d8ceb7"/>'
+H={
+'Knee_Push-Up-0':(dict(head=(228,110),sh=(206,122),e1=(208,152),h1=(210,182),e2=(204,152),h2=(206,182),hip=(150,156),k1=(110,180),f1=(76,160),k2=(112,181),f2=(80,163)),(),150,''),
+'Knee_Push-Up-1':(dict(head=(230,152),sh=(206,162),e1=(184,146),h1=(210,182),e2=(182,148),h2=(206,182),hip=(150,172),k1=(110,180),f1=(76,160),k2=(112,181),f2=(80,163)),('arm1',),150,''),
+'Single_Leg_Calf_Raise-0':(dict(head=(160,46),sh=(160,66),e1=(184,82),h1=(212,84),e2=(182,86),h2=(212,90),hip=(156,116),k1=(158,150),f1=(160,180),k2=(144,148),f2=(124,140)),(),155,'W0'),
+'Single_Leg_Calf_Raise-1':(dict(head=(160,34),sh=(160,54),e1=(184,72),h1=(212,76),e2=(182,76),h2=(212,82),hip=(156,104),k1=(158,138),f1=(162,170),k2=(144,136),f2=(124,128)),('leg1',),155,'W1'),
+}
+for name,(p,hi,sh,ex) in H.items():
+    extra=''
+    if ex.startswith('W'): extra=WALL
+    if ex=='W0': extra+=f'<line x1="160" y1="182" x2="178" y2="182" stroke="{INK}" stroke-width="8" stroke-linecap="round"/>'
+    if ex=='W1': extra+=f'<line x1="162" y1="172" x2="176" y2="182" stroke="{ACC}" stroke-width="8" stroke-linecap="round"/>'
+    open(f'{out}/{name}.svg','w').write(svg(extra+fig(p,hi),sh))
+
+# self-defence drills (v3)
+ST=dict(head=(166,56),sh=(158,76),e1=(176,98),h1=(186,72),e2=(152,102),h2=(170,80),hip=(150,122),k1=(176,152),f1=(186,182),k2=(128,152),f2=(112,182))
+def mod(**kw):
+    d=dict(ST);d.update(kw);return d
+T=f'font-family="sans-serif" font-size="16" fill="{INK}"'
+K={
+'Elbow_Strike-0':(ST,(),150,''),
+'Elbow_Strike-1':(mod(head=(172,58),sh=(166,78),e2=(204,76),h2=(176,66),hip=(154,122)),('arm2',),155,''),
+'Knee_Strike-0':(mod(e1=(190,84),h1=(214,72),e2=(184,90),h2=(210,78)),(),150,''),
+'Knee_Strike-1':(mod(head=(176,60),sh=(166,80),e1=(194,86),h1=(214,96),e2=(188,92),h2=(210,102),hip=(152,124),k2=(188,108),f2=(170,146),k1=(158,154),f1=(156,182)),('leg2',),155,''),
+'Push_Kick-0':(ST,(),150,''),
+'Push_Kick-1':(mod(head=(146,54),sh=(144,74),e1=(162,92),h1=(170,68),e2=(140,98),h2=(156,76),hip=(146,122),k1=(190,112),f1=(236,104),k2=(140,152),f2=(136,182)),('leg1',),140,''),
+'Shrimp-0':(dict(head=(60,164),sh=(82,170),e1=(102,150),h1=(118,132),e2=(100,152),h2=(116,134),hip=(150,172),k1=(184,136),f1=(206,180),k2=(180,138),f2=(204,181)),(),150,'Start on your back'),
+'Shrimp-1':(dict(head=(56,150),sh=(78,160),e1=(104,146),h1=(128,136),e2=(100,150),h2=(124,140),hip=(116,174),k1=(152,150),f1=(186,180),k2=(150,156),f2=(196,182)),('leg1','leg2'),130,'Push off the foot, hips back'),
+}
+for name,(p,hi,sh,lab) in K.items():
+    extra=f'<text x="150" y="36" text-anchor="middle" {T}>{lab}</text>' if lab else ''
+    open(f'{out}/{name}.svg','w').write(svg(fig(p,hi)+extra,sh))
