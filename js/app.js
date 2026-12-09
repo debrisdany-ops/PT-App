@@ -326,14 +326,24 @@ function setTimer(w,r,k){const st={title:'Timer',items:Array(Math.max(1,k)).fill
  $('tBox').innerHTML=`<div class="phase" id="rPh">Ready</div><div class="clock" id="rClk">${mmss(w)}</div><p class="soft" style="text-align:center" id="rNext">${k} x ${w} s${r?' with '+r+' s rest':''}</p><div class="row" style="justify-content:center"><button class="go" data-act="rgo" id="rBtn">Start</button><button data-act="rskip">Skip</button></div>`;
  stopRun();prepRun(st,$('tBox'))}
 const MU2={el:new Audio(),list:[],i:0};
+/* workout tracks: Kevin MacLeod (incompetech.com), CC BY 4.0. Saved for offline in their own cache. */
+const TR=[['raving-energy','Raving Energy','warm-up'],['cool-rock','Cool Rock','steady'],['movement-proposition','Movement Proposition','steady'],['eighties-action','Eighties Action','strong'],['edm-detection-mode','EDM Detection Mode','long, steady'],['volatile-reaction','Volatile Reaction','hard'],['exhilarate','Exhilarate','fast, hard']];
+const PL={el:new Audio(),i:-1,saved:new Set(),busy:false};const trU=k=>'music/'+k+'.mp3';
+PL.el.addEventListener('ended',()=>plPlay(PL.i+1));
+const plCheck=async()=>{try{const c=await caches.open('pt-music');for(const[k]of TR)if(await c.match(trU(k)))PL.saved.add(k)}catch(e){}drawMusic()};
+function plPlay(i){MUSIC.stop();MU2.el.pause();PL.i=(i+TR.length)%TR.length;PL.el.src=trU(TR[PL.i][0]);PL.el.play().then(()=>{PL.saved.add(TR[PL.i][0]);drawMusic()}).catch(()=>toast(navigator.onLine?'Tap play again to start the music':'This track is not saved yet. Save the tracks when you have signal.'));drawMusic()}
+const plStop=()=>{PL.el.pause();PL.i=-1;drawMusic()};
+async function plSaveAll(){if(PL.busy)return;if(!navigator.onLine)return toast('Needs signal. About 12 MB in all.');PL.busy=true;drawMusic();const c=await caches.open('pt-music');for(const[k]of TR){if(PL.saved.has(k))continue;try{const r=await fetch(trU(k));if(r.ok){await c.put(trU(k),r);PL.saved.add(k);drawMusic()}}catch(e){}}PL.busy=false;drawMusic();toast(PL.saved.size===TR.length?'All tracks saved for offline':'Some tracks did not save. Try again with better signal.')}
+setTimeout(plCheck,500);
 MU2.el.addEventListener('ended',()=>playT(MU2.i+1));
 const idb=(name,store)=>new Promise((ok,no)=>{try{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>r.result.createObjectStore(store,{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}});
 const idbAll=async(n,s)=>{try{const d=await idb(n,s);return await new Promise(ok=>{const q=d.transaction(s).objectStore(s).getAll();q.onsuccess=()=>ok(q.result||[]);q.onerror=()=>ok([])})}catch(e){return[]}};
 const idbPut=async(n,s,x)=>{try{const d=await idb(n,s);d.transaction(s,'readwrite').objectStore(s).put(x)}catch(e){}};
 const idbDel=async(n,s,id)=>{try{const d=await idb(n,s);d.transaction(s,'readwrite').objectStore(s).delete(id)}catch(e){}};
 idbAll('ptapp-music','t').then(a=>{MU2.list=a.map(t=>({id:t.id,name:t.name,url:URL.createObjectURL(t.blob)}));drawMusic()});
-function playT(i){if(!MU2.list.length)return;MUSIC.stop();MU2.i=(i+MU2.list.length)%MU2.list.length;MU2.el.src=MU2.list[MU2.i].url;MU2.el.play().catch(()=>toast('Tap play again to start the music'));drawMusic()}
-function musicHTML(){const p=!MU2.el.paused;return `<div class="mus"><b>Built-in music</b><p class="small soft" style="margin:0">Made on the phone as it plays. No files, no internet.</p><div class="row">${Object.entries(MUSIC.STY).map(([k,s])=>`<button data-act="bm" data-v="${k}" class="${MUSIC.cur===k?'go':''}" title="${esc(s.d)}">${s.n}</button>`).join('')}${MUSIC.cur?'<button data-act="bmstop">Stop</button>':''}</div><label class="row small">Volume <input type="range" id="bmVol" min="0" max="1" step="0.05" value="${MUSIC.vol}" style="flex:1;min-height:0"></label>
+function playT(i){if(!MU2.list.length)return;MUSIC.stop();PL.el.pause();MU2.i=(i+MU2.list.length)%MU2.list.length;MU2.el.src=MU2.list[MU2.i].url;MU2.el.play().catch(()=>toast('Tap play again to start the music'));drawMusic()}
+function musicHTML(){const p=!MU2.el.paused,pp=!PL.el.paused;return `<div class="mus"><b>Workout tracks</b><p class="small soft" style="margin:0">${PL.saved.size}/${TR.length} saved on this phone. Saved tracks play with no signal.</p><div class="row"><button class="go" data-act="plplay">${pp?'Pause':'Play'}</button><button data-act="plnext">Next</button>${PL.saved.size<TR.length?`<button data-act="plsave" ${PL.busy?'disabled':''}>${PL.busy?'Saving...':'Save all for offline (12 MB)'}</button>`:''}</div><ul>${TR.map(([k,n,f],i)=>`<li><span>${i===PL.i&&pp?'<b>Now: </b>':''}${esc(n)} <span class="soft small">${f}${PL.saved.has(k)?' · saved':''}</span></span><button data-act="plone" data-i="${i}" style="min-height:36px">Play</button></li>`).join('')}</ul><p class="small soft" style="margin:0">Music by Kevin MacLeod (incompetech.com), licensed CC BY 4.0.</p>
+<b style="margin-top:8px">Built-in music</b><p class="small soft" style="margin:0">Made on the phone as it plays. No files, no internet.</p><div class="row">${Object.entries(MUSIC.STY).map(([k,s])=>`<button data-act="bm" data-v="${k}" class="${MUSIC.cur===k?'go':''}" title="${esc(s.d)}">${s.n}</button>`).join('')}${MUSIC.cur?'<button data-act="bmstop">Stop</button>':''}</div><label class="row small">Volume <input type="range" id="bmVol" min="0" max="1" step="0.05" value="${MUSIC.vol}" style="flex:1;min-height:0"></label>
 <b style="margin-top:8px">Your songs</b><p class="small soft" style="margin:0">Songs from this phone stay saved in the app and play offline.</p><div class="row"><label class="btn go">Add songs<input type="file" accept="audio/*" multiple data-act="addm" style="display:none"></label><button data-act="mplay" ${MU2.list.length?'':'disabled'}>${p?'Pause':'Play'}</button><button data-act="mnext" ${MU2.list.length>1?'':'disabled'}>Next</button></div>${MU2.list.length?`<ul>${MU2.list.map((t,i)=>`<li><span>${i===MU2.i&&p?'<b>Now: </b>':''}${esc(t.name)}</span><button data-act="mdel" data-i="${i}" style="min-height:36px">Remove</button></li>`).join('')}</ul>`:''}</div>`}
 function drawMusic(){const b=$('musBox');if(b)b.innerHTML=musicHTML();drawMini()}
 function drawMini(){const m=$('miniM');if(!m)return;const on=ST.musOpen;m.classList.toggle('on',!!on);if(on)m.innerHTML=musicHTML()}
@@ -426,7 +436,7 @@ function renderSettings(){const c=C(),sv=$('setV');if(sv.contains(document.activ
 <label class="small blk"><b>GitHub key</b> for your private pt-log repository</label><input type="password" id="setTok" value="${ST.tok?'saved':''}" placeholder="github_pat_..." autocomplete="off" style="width:100%">
 <div class="row" style="margin-top:10px"><button class="go" data-act="setsave">Save</button><button data-act="syncnow">Back up now</button><button data-act="syncnow">Get my log from GitHub</button></div>
 <p class="small soft">The key stays on this phone only. Your log saves on the phone the moment you tap, with or without signal, and copies to GitHub whenever there is signal. If you ever delete the app, add the key again and tap "Get my log from GitHub".</p></div>
-<div class="card pad"><h3>Copy or restore by hand</h3><p class="small">Copy all data, then paste it into another copy of the app and tap Restore. Sessions are merged, nothing is lost.</p><div class="row"><button data-act="bk">Copy all data</button></div><textarea id="bkT" placeholder="Paste backup text here" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button data-act="rs">Restore</button></div><p class="small soft">App version 10 Dec v3.</p></div></div>`}
+<div class="card pad"><h3>Copy or restore by hand</h3><p class="small">Copy all data, then paste it into another copy of the app and tap Restore. Sessions are merged, nothing is lost.</p><div class="row"><button data-act="bk">Copy all data</button></div><textarea id="bkT" placeholder="Paste backup text here" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button data-act="rs">Restore</button></div><p class="small soft">App version 10 Dec v3.1.</p></div></div>`}
 
 /* ---------- events ---------- */
 const plnSave=(day,i,patch)=>{const c=C();if(String(i).startsWith('a')){const j=+String(i).slice(1),arr=c.add[day]||[];if(patch.off)arr.splice(j,1);else arr[j]={...arr[j],...patch};c.add[day]=arr}else{c.ov[day]=c.ov[day]||{};c.ov[day][i]={...(c.ov[day][i]||{}),...patch}}save();ST.pend.push('cfg');sync()};
@@ -486,7 +496,11 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
  else if(a==='wsave'){const v=parseFloat($('wIn').value);if(!(v>0))return toast('Type your waist first');C().wu=$('wU').value;const now=Date.now();addLog({id:'w'+now.toString(36),d:tday(),kind:'waist',t0:now,t1:now,waist:v,u:$('wU').value});render();toast('Waist saved')}
  else if(a==='phdel'){await idbDel('ptapp-photos','p',b.dataset.id);drawPhotos()}
  else if(a==='music'){ST.musOpen=!ST.musOpen;drawMini()}
- else if(a==='bm'){ac();MU2.el.pause();MUSIC.play(b.dataset.v);drawMusic()}
+ else if(a==='plplay'){if(PL.i>=0&&!PL.el.paused){PL.el.pause();drawMusic()}else if(PL.i>=0){PL.el.play().catch(()=>{});drawMusic()}else plPlay(0)}
+ else if(a==='plnext'){plPlay(PL.i+1)}
+ else if(a==='plone'){plPlay(+b.dataset.i)}
+ else if(a==='plsave'){plSaveAll()}
+ else if(a==='bm'){ac();MU2.el.pause();PL.el.pause();MUSIC.play(b.dataset.v);drawMusic()}
  else if(a==='bmstop'){MUSIC.stop();drawMusic()}
  else if(a==='mplay'){ac();MUSIC.stop();if(MU2.el.src&&!MU2.el.paused){MU2.el.pause();drawMusic()}else if(MU2.el.src){MU2.el.play().catch(()=>{});drawMusic()}else playT(0)}
  else if(a==='mnext'){playT(MU2.i+1)}

@@ -1,6 +1,6 @@
 // Keeps every file of the app on the phone so it opens with no signal.
 // Change V on every update so phones fetch the new files.
-const V='pt-2026-12-10a';
+const V='pt-2026-12-10b';
 const FILES=[
 "./",
 "index.html",
@@ -216,9 +216,14 @@ const FILES=[
 "ex/Worlds_Greatest_Stretch-1.webp"
 ];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V&&x!=='pt-music').map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{const r=e.request,u=new URL(r.url);
  if(r.method!=='GET'||u.origin!==location.origin)return;
+ // music: own cache, with byte ranges (iPhone audio asks for parts of the file)
+ if(u.pathname.includes('/music/')){e.respondWith((async()=>{const key=u.pathname.slice(u.pathname.indexOf('music/'));const c=await caches.open('pt-music');let full=await c.match(key);
+  if(!full){const net=await fetch(key);if(!net.ok)return net;await c.put(key,net.clone());full=net}
+  const range=r.headers.get('range');if(!range)return full;const buf=await full.arrayBuffer(),n=buf.byteLength,m=/bytes=(\d*)-(\d*)/.exec(range)||[];let a=m[1]?+m[1]:0,b=m[2]?+m[2]:n-1;if(!m[1]&&m[2]){a=n-+m[2];b=n-1}b=Math.min(b,n-1);
+  return new Response(buf.slice(a,b+1),{status:206,headers:{'Content-Type':'audio/mpeg','Content-Range':`bytes ${a}-${b}/${n}`,'Content-Length':String(b-a+1),'Accept-Ranges':'bytes'}})})());return}
  // the page itself: try the network first (3 s), so updates arrive at once; fall back to the saved copy offline
  if(r.mode==='navigate'||u.pathname.endsWith('/index.html')||u.pathname.endsWith('.js')){e.respondWith(Promise.race([fetch(r,{cache:'no-store'}),new Promise((_,no)=>setTimeout(()=>no(),3000))]).then(res=>{if(res.ok){const c=res.clone();caches.open(V).then(x=>x.put(r.mode==='navigate'?'index.html':r,c))}return res}).catch(()=>r.mode==='navigate'?caches.match('index.html'):caches.match(r,{ignoreSearch:true})));return}
  e.respondWith(caches.match(r,{ignoreSearch:true}).then(hit=>hit||fetch(r).then(res=>{if(res.ok){const c=res.clone();caches.open(V).then(x=>x.put(r,c))}return res}).catch(()=>r.mode==='navigate'?caches.match('index.html'):Response.error())))});
