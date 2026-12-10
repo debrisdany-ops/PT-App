@@ -20,6 +20,6 @@ const MUSIC=(()=>{
    for(const t of ['k','s','h','b'])if(st[t][i]==='x')hit(a,next,t);next+=dt;step++}}
  function play(s){const a=ac();if(!a)return;stop();cur=s;step=0;next=a.currentTime+.05;gain=a.createGain();gain.gain.value=vol*.5;gain.connect(a.destination);noise=noise||mkNoise(a);timer=setInterval(tick,25);tick()}
  function stop(){clearInterval(timer);timer=null;if(gain){try{gain.disconnect()}catch(e){}}gain=null;cur=null}
- function setVol(v){vol=v;if(gain)gain.gain.value=v*.5}
+ function setVol(v,tmp){if(!tmp)vol=v;if(gain)gain.gain.value=v*.5}
  return{STY,play,stop,setVol,get cur(){return cur},get vol(){return vol}};
 })();

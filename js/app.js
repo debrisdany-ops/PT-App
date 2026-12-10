@@ -73,9 +73,15 @@ const addLog=s=>{s.ed=Date.now();ST.log.push(s);ST.log.sort((a,b)=>a.t0-b.t0);ST
 
 /* ---------- audio, voice, screen ---------- */
 let AC=null;
-window.ac=()=>{try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}return AC};
+window.ac=()=>{try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback';AC=AC||new (window.AudioContext||window.webkitAudioContext)();if(AC.state!=='running')AC.resume()}catch(e){}return AC};
+/* iPhone: sound must be unlocked by a tap. Every tap keeps audio and voice ready, and plays sound even with the silent switch on. */
+let VOX=null,vUnl=false;const pickV=()=>{try{const v=speechSynthesis.getVoices();VOX=v.find(x=>/en[-_]GB/i.test(x.lang)&&x.localService)||v.find(x=>/en[-_]GB/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null}catch(e){}};
+if(window.speechSynthesis){pickV();speechSynthesis.onvoiceschanged=pickV}
+const unlockAudio=()=>{ac();if(!vUnl&&window.speechSynthesis){vUnl=true;try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}}};
+document.addEventListener('touchend',unlockAudio,{passive:true});document.addEventListener('click',unlockAudio,true);
 const beep=(f=880,d=.12,v=.25)=>{if(!C().beeps)return;const a=ac();if(!a)return;const o=a.createOscillator(),g=a.createGain();o.frequency.value=f;o.connect(g);g.connect(a.destination);g.gain.setValueAtTime(v,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+d);o.start();o.stop(a.currentTime+d+.02)};
-const say=t=>{if(ST.voice===false||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';u.rate=C().vrate||1;speechSynthesis.speak(u)}catch(e){}};
+let sayT=0;const say=t=>{if(ST.voice===false||!window.speechSynthesis)return;try{const go=()=>{const u=new SpeechSynthesisUtterance(t);if(!VOX)pickV();if(VOX)u.voice=VOX;u.lang=VOX?VOX.lang:'en-GB';u.rate=C().vrate||1;u.volume=1;u.onstart=()=>duck(true);u.onend=u.onerror=()=>duck(false);speechSynthesis.speak(u);if(speechSynthesis.paused)speechSynthesis.resume()};
+ clearTimeout(sayT);if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();sayT=setTimeout(go,120)}else go()}catch(e){}};
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 let WL=null;const wake=async on=>{try{if(on&&!WL&&navigator.wakeLock)WL=await navigator.wakeLock.request('screen');if(!on&&WL){await WL.release();WL=null}}catch(e){}};
 const secWords=s=>s>=60&&s%60===0?(s/60)+(s===60?' minute':' minutes'):s>=60?Math.floor(s/60)+' minutes '+(s%60)+' seconds':s+' seconds';
@@ -117,10 +123,16 @@ const lastTest=f=>{for(let i=ST.log.length-1;i>=0;i--){const x=ST.log[i];if(x.ki
 /* push-up and crunch sets start at 60% of the last test, never above the plan */
 const ladTop=()=>{const[v]=lastTest('pu');return v==null?4:Math.max(2,Math.min(8,Math.round(v/2)))};
 const lo=st=>{const k=st.k;if(k==='ladder'){const n=ladTop();return n*(n+1)/2}if(k!=='pushup'&&k!=='crunch')return st.lo;const[v]=lastTest(k==='pushup'?'pu':'cr');return v==null?(k==='pushup'?5:15):Math.min(st.lo,Math.max(k==='pushup'?3:5,Math.round(v*.6)))};
-const aim=(st,k)=>{const x=lastFor(k),L=lo(st),cap=k==='ladder'?L:E[k].cap||(E[k].u==='s'?60:25);
- if(!x)return Array(st.sets).fill(L);
- const last=x.ex[k],allIn=last.length>=st.sets&&last.every(v=>v>=L);
- return Array.from({length:st.sets},(_,i)=>{const v=last[i]??last[last.length-1]??L;return Math.min(Math.max(v,L)+(allIn?(E[k].u==='s'?5:1):0),Math.max(cap,L))})};
+/* Smart coach: aims go up when you hit them, hold when you miss, and ease off after two misses. */
+const AW={};const lastN=(k,n)=>{const o=[];for(let i=ST.log.length-1;i>=0&&o.length<n;i--){const x=ST.log[i];if(x.ex&&x.ex[k]&&x.ex[k].some(v=>v>0))o.push(x)}return o};
+const aim=(st,k)=>{const[x,y]=lastN(k,2),L=lo(st),e=E[k],t=e.u==='s',cap=k==='ladder'?L:e.cap||(t?60:25),top=Math.max(cap,L),up=t?5:1;
+ const harder=(e.alt||[]).find(q=>E[q]&&(E[q].cap||0)<=(e.cap||99)&&/Decline|Close|Push-ups$|Sit-ups|Split|Single/.test(E[q].n)),easier=(e.alt||[])[0];
+ if(!x){AW[k]='First time: the aim is a starting point. Log what you really do.';return Array(st.sets).fill(L)}
+ const last=x.ex[k],full=a=>a.length>=st.sets&&a.every(v=>v>=L),hit=full(last),atTop=last.every(v=>v>=top);
+ if(atTop&&y&&y.ex[k].every(v=>v>=top)){AW[k]='Top of the range two sessions running. Level up: '+(e.kg?'use a heavier dumbbell, or ':'')+'lower each rep over 4 seconds'+(harder?', or swap to '+E[harder].n+' in Plan':'')+'.';return Array(st.sets).fill(top)}
+ if(hit){const f=x.feel,st2=f==='Hard'?0:f==='Easy'?2*up:up;AW[k]=f==='Hard'?'You hit every set, but it felt hard. Same numbers today: own them.':'You hit every set last time: '+(f==='Easy'?'it felt easy, so +'+2*up:'+'+up)+(t?' seconds.':' rep'+(st2>1?'s':'')+' each set.');return Array.from({length:st.sets},(_,i)=>Math.min((last[i]??last[last.length-1])+st2,top))}
+ if(y&&!full(y.ex[k])){AW[k]='Short of the target two sessions running. 10% easier today, perfect form'+(easier?'. Or swap to '+E[easier].n+' in Plan for a while':'')+'.';return Array.from({length:st.sets},(_,i)=>Math.max(1,Math.round((last[i]??last[last.length-1]??L)*.9)))}
+ AW[k]='Some sets came up short last time. Same numbers again: beat them.';return Array.from({length:st.sets},(_,i)=>Math.max(1,last[i]??last[last.length-1]??L))};
 const bestSet=k=>{let b=0,d='';for(const x of ST.log)for(const v of (x.ex&&x.ex[k])||[])if(v>b){b=v;d=x.d}return[b,d]};
 const testBest=(f,low)=>{let b=null,d='';for(const x of ST.log)if(x.kind==='test'&&x.test&&x.test[f]){const v=x.test[f];if(b===null||(low?v<b:v>b)){b=v;d=x.d}}return[b,d]};
 const runs=()=>ST.log.filter(x=>x.kind==='run'&&x.run);
@@ -210,7 +222,7 @@ const getLive=()=>{try{return JSON.parse(localStorage.getItem(LIVE))}catch(e){re
 const putLive=()=>{try{W?localStorage.setItem(LIVE,JSON.stringify(W)):localStorage.removeItem(LIVE)}catch(e){}};
 function start(k){ac();if(!sessDef(k))return;W={day:k,mode:ST.mode,i:0,t0:Date.now(),ex:{},kg:{},runs:{},sd:{}};if(RT[k]||k==='min')W.light='green';putLive();openP()}
 function openP(){$('player').classList.add('on');document.body.style.overflow='hidden';wake(true);drawP()}
-function closeP(){$('player').classList.remove('on');document.body.style.overflow='';stopRun();restOff();gpsOff();wake(false);RP=null;if($('tBox'))setTimer(+$('tw').value||40,+$('tr').value||0,+$('tk').value||1);render()}
+function closeP(){tsKill();$('player').classList.remove('on');document.body.style.overflow='';stopRun();restOff();gpsOff();wake(false);RP=null;if($('tBox'))setTimer(+$('tw').value||40,+$('tr').value||0,+$('tk').value||1);render()}
 const pTop=(t,extra='')=>`<div class="ptop"><button data-act="leave">Pause</button><b>${esc(t)}</b><button data-act="music">Music</button></div><div class="mini" id="miniM"></div>${extra}`;
 function drawP(){stopRun();const def=sessDef(W.day);
  if(W.light==null){$('player').innerHTML=`<div class="ptop"><button data-act="leave">Close</button><b>${esc(def.h)}</b><span></span></div><div class="band"><div class="wrap" style="max-width:600px"><h2>How are you today?</h2><p class="soft">Be honest. The plan adjusts, and every choice keeps your streak.</p><div class="lst" style="margin-top:14px">${LIGHTS.map(([v,c,t,d])=>`<button data-act="light" data-v="${v}" style="border-left:8px solid ${c}"><b>${t}</b><br><span class="soft small">${d}</span></button>`).join('')}</div></div></div>`;return}
@@ -218,13 +230,12 @@ function drawP(){stopRun();const def=sessDef(W.day);
  const s=SS(),n=s.length,st=s[W.i];
  let h=`<div class="pbar"><i style="width:${(W.i/n*100).toFixed(0)}%"></i></div>${pTop(def.h+' · '+Math.min(W.i+1,n)+' of '+n)}<div class="band" style="padding-top:6px"><div class="wrap" style="max-width:680px">`;
  if(!st)h+=finishHTML(s);
- else if(isSets(st)){const k=st.k,e=E[k],a=W.ex[k]||aim(st,k),lx=lastFor(k),kg=W.kg[k]??(lx&&lx.kg&&lx.kg[k]!=null?lx.kg[k]:(e.kg||0)),un=e.u==='s'?'s':'reps';
+ else if(isSets(st)){const k=st.k,e=E[k],a=W.ex[k]||aim(st,k),_aw=AW[k]||aim(st,k),lx=lastFor(k),kg=W.kg[k]??(lx&&lx.kg&&lx.kg[k]!=null?lx.kg[k]:(e.kg||0)),un=e.u==='s'?'s':'reps';
   W.ex[k]=a;W.kg[k]=kg;W.sd[k]=W.sd[k]||[];
   h+=stage(k)+`<h2 style="margin-top:14px">${esc(e.n)}</h2><p><b>${esc(tgt(st))}</b></p>${k==='ladder'?`<p class="note small">Your ladder today: 1 to ${ladTop()} (${lo(st)} reps), twice. It grows as your test number grows.</p>`:''}${(k==='pushup'||k==='ladder')&&lastTest('pu')[0]==null?'<p class="note small">No baseline test yet, so the aim is small. Do the test soon and the numbers will fit you.</p>':''}${coachHTML(k,false)}${mapOf(k)}`;
-  h+=`<p class="small">${lx?'Last time ('+nice(lx.d)+'): '+lx.ex[k].join(', ')+' '+un+(lx.kg&&lx.kg[k]?' at '+lx.kg[k]+' kg':'')+'. Today\'s aim is filled in: one more than last time.':'First time logging this one. The aim is filled in; change it to what you really did.'}</p>`;
-  if(e.cap&&lx&&lx.ex[k].every(v=>v>=e.cap))h+=`<p class="note small">You are at the top of the range. Next step: lower each rep over 4 s, or swap to the harder version in Plan.</p>`;
+  h+=`<p class="note small"><b>Coach:</b> ${esc(AW[k]||'')}${lx?' Last time ('+nice(lx.d)+'): '+lx.ex[k].join(', ')+' '+un+(lx.kg&&lx.kg[k]?' at '+lx.kg[k]+' kg':'')+'.':''}</p>`;
   if(e.kg)h+=`<div class="row small" style="margin:8px 0">Weight: ${[0,...C().kgs,...(C().kgs.length>1?[sum(C().kgs.slice(-2))]:[])].filter((v,i,a)=>a.indexOf(v)===i).map(v=>`<button data-act="kg" data-v="${v}" class="${kg===v?'go':''}" style="min-height:40px;font-size:15px">${v?v+' kg':'none'}</button>`).join('')}</div>`;
-  h+=a.map((v,i)=>`<div class="set ${W.sd[k][i]?'done':''}"><span class="lab">Set ${i+1}</span><button data-act="dn" data-i="${i}" aria-label="One less">-</button><input type="number" inputmode="numeric" min="0" value="${v}" data-i="${i}" aria-label="Set ${i+1} ${un}"><button data-act="up" data-i="${i}" aria-label="One more">+</button><span class="soft small">${un}${e.each?' each':''}</span><button class="tick" data-act="tick" data-i="${i}">${W.sd[k][i]?'Done':'Log set'}</button></div>`).join('');
+  h+=a.map((v,i)=>`<div class="set ${W.sd[k][i]?'done':''}"><span class="lab">Set ${i+1}</span><button data-act="dn" data-i="${i}" aria-label="One less">-</button><input type="number" inputmode="numeric" min="0" value="${v}" data-i="${i}" aria-label="Set ${i+1} ${un}"><button data-act="up" data-i="${i}" aria-label="One more">+</button><span class="soft small">${un}${e.each?' each':''}</span>${e.u==='s'&&!W.sd[k][i]?`<button class="tick go" data-act="tsgo" data-i="${i}">Start</button>`:`<button class="tick" data-act="tick" data-i="${i}">${W.sd[k][i]?'Done':'Log set'}</button>`}</div>`).join('')+(e.u==='s'?`<div class="card pad" id="tsBox" style="display:none;margin-top:10px;text-align:center"><div class="phase" id="tsPh">Get ready</div><div class="clock" id="tsClk">0:00</div><div class="row" style="justify-content:center"><button data-act="tsstop">Stop and log</button></div></div><p class="small soft">Tap Start: 5 seconds to get in position, then the clock counts down with beeps. ${e.each?'Do one side, then tap Start again for the other side.':''}</p>`:'');
   h+=`<div class="row" style="margin-top:14px"><button data-act="addset">Add a set</button><a href="${yt(e.q||e.n)}" target="_blank" rel="noopener">Watch a video</a></div>`}
  else if(st.t==='run')h+=runHTML(st);
  else if(st.t==='grid'){W.g=W.g||st.items.map(i=>Array(st.rounds).fill(i[1]));W.gd=W.gd||[];
@@ -232,6 +243,7 @@ function drawP(){stopRun();const def=sessDef(W.day);
  if(st)h+=`<div class="row" style="margin-top:22px;justify-content:space-between"><button data-act="prev" ${W.i?'':'disabled'}>Back</button><button class="go" data-act="next">${W.i===n-1?'Finish':'Next: '+esc(isSets(s[W.i+1])?E[s[W.i+1].k].n:s[W.i+1].title)}</button></div>`;
  h+='</div></div>';$('player').innerHTML=h;$('player').scrollTo(0,0);drawMini();putLive();
  if(st&&st.t==='run')prepRun(st,$('player'));
+ if(TS&&$('tsBox')){$('tsBox').style.display='block';tsDraw()}
  if(isSets(st)&&W.sp!==W.i){W.sp=W.i;const a=W.ex[st.k];say(E[st.k].n+'. '+a.length+' sets of '+a[0]+(E[st.k].u==='s'?' seconds':'')+(E[st.k].each?' each side':'')+'.'+coachSay(st.k))}}
 function finishHTML(s){const mn=Math.max(1,Math.round((Date.now()-W.t0)/6e4));
  const rows=s.map((st,i)=>isSets(st)?`<tr><td>${esc(E[st.k].n)}</td><td class="n">${(W.sd[st.k]||[]).some(Boolean)?esc((W.ex[st.k]||[]).filter((v,j)=>W.sd[st.k][j]).join(', ')):'skipped'}</td></tr>`:st.t==='grid'?st.items.map(([k],j)=>`<tr><td>${esc(E[k].n)}</td><td class="n">${W.g?esc(W.g[j].filter((v,r)=>W.gd&&W.gd[r]).join(', ')||'skipped'):'skipped'}</td></tr>`).join(''):`<tr><td>${esc(st.title)}</td><td class="n">${W.runs[i]?'done':'not timed'}</td></tr>`).join('');
@@ -280,6 +292,13 @@ function skipRun(){const R=RUN;if(!R)return;R.left=1;R.go=true;clearInterval(RTm
 
 /* rest between sets */
 let RS=null;
+let TS=null;
+function tsStart(i){tsKill();const st=SS()[W.i],k=st.k,sec=W.ex[k][i];TS={k,i,sec,left:5,go:false,run:0};$('tsBox').style.display='block';say('Get ready. '+E[k].n+', '+secWords(sec));tsDraw();
+ TS.h=setInterval(()=>{if(!TS)return;TS.left--;if(!TS.go){if(TS.left<=3&&TS.left>0)beep(660,.12);if(TS.left<=0){TS.go=true;TS.left=sec;beep(990,.35);say('Go')}}else{TS.run++;if(TS.left===Math.floor(sec/2)&&sec>=30)say(E[k].each?'Halfway':'Halfway. Keep breathing');else if(TS.left===10&&sec>=25)say('10 seconds');if(TS.left<=3&&TS.left>0)beep(660,.12);if(TS.left<=0){beep(990,.6);buzz([200,100,200]);tsEnd(false);return}}tsDraw()},1000);$('tsBox').scrollIntoView({block:'center',behavior:'smooth'})}
+function tsDraw(){if(!TS||!$('tsClk'))return;$('tsClk').textContent=mmss(TS.left);$('tsPh').textContent=TS.go?'Hold':'Get ready';$('tsPh').className='phase'+(TS.go?'':' rest');$('tsClk').className='clock'+(TS.go?'':' rest')}
+const tsKill=()=>{if(TS)clearInterval(TS.h);TS=null};
+function tsEnd(early){if(!TS)return;const{k,i,sec,run,go}=TS;tsKill();if(early&&!go){$('tsBox').style.display='none';return}W.ex[k][i]=early?run:sec;W.sd[k][i]=true;putLive();say(early?'Logged '+secWords(run):'Done. Well held.');drawP();
+ const left=W.ex[k].filter((_,j)=>!W.sd[k][j]).length;const st=SS()[W.i];if(left)restOn(st.rest,'Set '+(i+2)+' next');else toast('All sets logged. Tap Next.')}
 function restOn(sec,label){restOff();RS={left:sec,label};say('Good. Rest '+secWords(sec));$('rest').classList.add('on');drawRest();RS.h=setInterval(()=>{RS.left--;if(RS.left===10)say('10 seconds');if(RS.left<=3&&RS.left>0)beep(660,.1);if(RS.left<=0){beep(990,.5);buzz([200,100,200]);say('Rest over. Next set. Go');restOff();toast('Rest done. Next set.');return}drawRest()},1000)}
 function drawRest(){$('rest').innerHTML=`<div class="wrap" style="max-width:680px"><div class="row" style="justify-content:space-between"><b>Rest. ${esc(RS.label)}</b><span class="soft small">Breathe out slowly</span></div><div class="clock">${mmss(RS.left)}</div><div class="row" style="justify-content:center"><button data-act="rm">-15 s</button><button data-act="rp">+15 s</button><button class="go" data-act="rx">Skip rest</button></div></div>`}
 function restOff(){if(RS)clearInterval(RS.h);RS=null;$('rest').classList.remove('on')}
@@ -326,14 +345,19 @@ function setTimer(w,r,k){const st={title:'Timer',items:Array(Math.max(1,k)).fill
  $('tBox').innerHTML=`<div class="phase" id="rPh">Ready</div><div class="clock" id="rClk">${mmss(w)}</div><p class="soft" style="text-align:center" id="rNext">${k} x ${w} s${r?' with '+r+' s rest':''}</p><div class="row" style="justify-content:center"><button class="go" data-act="rgo" id="rBtn">Start</button><button data-act="rskip">Skip</button></div>`;
  stopRun();prepRun(st,$('tBox'))}
 const MU2={el:new Audio(),list:[],i:0};
+let MG=null;const route2=el=>{try{const a=ac();if(!a||el._r)return;if(!MG){MG=a.createGain();MG.gain.value=1;MG.connect(a.destination)}a.createMediaElementSource(el).connect(MG);el._r=1}catch(e){}};
+const duck=on=>{if(MUSIC.cur&&MUSIC.setVol)try{MUSIC.setVol(on?Math.min(MUSIC.vol,.25):MUSIC.vol,1)}catch(e){}if(!MG||!AC)return;const t=AC.currentTime;MG.gain.cancelScheduledValues(t);MG.gain.setTargetAtTime(on?.25:1,t,.15)};
 /* workout tracks: Kevin MacLeod (incompetech.com), CC BY 4.0. Saved for offline in their own cache. */
 const TR=[['raving-energy','Raving Energy','warm-up'],['cool-rock','Cool Rock','steady'],['movement-proposition','Movement Proposition','steady'],['eighties-action','Eighties Action','strong'],['edm-detection-mode','EDM Detection Mode','long, steady'],['volatile-reaction','Volatile Reaction','hard'],['exhilarate','Exhilarate','fast, hard']];
 const PL={el:new Audio(),i:-1,saved:new Set(),busy:false};const trU=k=>'music/'+k+'.mp3';
 PL.el.addEventListener('ended',()=>plPlay(PL.i+1));
 const plCheck=async()=>{try{const c=await caches.open('pt-music');for(const[k]of TR)if(await c.match(trU(k)))PL.saved.add(k)}catch(e){}drawMusic()};
-function plPlay(i){MUSIC.stop();MU2.el.pause();PL.i=(i+TR.length)%TR.length;PL.el.src=trU(TR[PL.i][0]);PL.el.play().then(()=>{PL.saved.add(TR[PL.i][0]);drawMusic()}).catch(()=>toast(navigator.onLine?'Tap play again to start the music':'This track is not saved yet. Save the tracks when you have signal.'));drawMusic()}
+function plPlay(i){MUSIC.stop();MU2.el.pause();route2(PL.el);PL.i=(i+TR.length)%TR.length;PL.el.src=trU(TR[PL.i][0]);PL.el.play().then(()=>drawMusic()).catch(()=>toast(navigator.onLine?'Tap play again to start the music':'This track is not saved yet. Save the tracks when you have signal.'));drawMusic()}
 const plStop=()=>{PL.el.pause();PL.i=-1;drawMusic()};
-async function plSaveAll(){if(PL.busy)return;if(!navigator.onLine)return toast('Needs signal. About 12 MB in all.');PL.busy=true;drawMusic();const c=await caches.open('pt-music');for(const[k]of TR){if(PL.saved.has(k))continue;try{const r=await fetch(trU(k));if(r.ok){await c.put(trU(k),r);PL.saved.add(k);drawMusic()}}catch(e){}}PL.busy=false;drawMusic();toast(PL.saved.size===TR.length?'All tracks saved for offline':'Some tracks did not save. Try again with better signal.')}
+async function plSave1(k){for(let t=0;t<3;t++){try{const r=await fetch(trU(k)+'?dl=1',{cache:'no-store'});if(!r.ok)throw 0;const n=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(n){PL.pc=Math.round(got/n*100);const e=$('plPc');if(e)e.textContent=PL.pc+'%'}}
+  if(n&&got<n)throw 0;const c=await caches.open('pt-music');await c.put(trU(k),new Response(new Blob(parts,{type:'audio/mpeg'}),{headers:{'Content-Type':'audio/mpeg'}}));PL.saved.add(k);return true}catch(e){await new Promise(z=>setTimeout(z,2000))}}return false}
+async function plSaveAll(){if(PL.busy)return;if(!navigator.onLine)return toast('Needs signal. About 7 MB in all.');PL.busy=true;for(const[k,n]of TR){if(PL.saved.has(k))continue;PL.now=n;PL.pc=0;drawMusic();await plSave1(k)}PL.busy=false;PL.now='';drawMusic();toast(PL.saved.size===TR.length?'All tracks saved. They play with no signal now.':'Saved '+PL.saved.size+' of '+TR.length+'. Tap Save again with better signal: it carries on where it stopped.')}
 setTimeout(plCheck,500);
 MU2.el.addEventListener('ended',()=>playT(MU2.i+1));
 const idb=(name,store)=>new Promise((ok,no)=>{try{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>r.result.createObjectStore(store,{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}});
@@ -341,8 +365,8 @@ const idbAll=async(n,s)=>{try{const d=await idb(n,s);return await new Promise(ok
 const idbPut=async(n,s,x)=>{try{const d=await idb(n,s);d.transaction(s,'readwrite').objectStore(s).put(x)}catch(e){}};
 const idbDel=async(n,s,id)=>{try{const d=await idb(n,s);d.transaction(s,'readwrite').objectStore(s).delete(id)}catch(e){}};
 idbAll('ptapp-music','t').then(a=>{MU2.list=a.map(t=>({id:t.id,name:t.name,url:URL.createObjectURL(t.blob)}));drawMusic()});
-function playT(i){if(!MU2.list.length)return;MUSIC.stop();PL.el.pause();MU2.i=(i+MU2.list.length)%MU2.list.length;MU2.el.src=MU2.list[MU2.i].url;MU2.el.play().catch(()=>toast('Tap play again to start the music'));drawMusic()}
-function musicHTML(){const p=!MU2.el.paused,pp=!PL.el.paused;return `<div class="mus"><b>Workout tracks</b><p class="small soft" style="margin:0">${PL.saved.size}/${TR.length} saved on this phone. Saved tracks play with no signal.</p><div class="row"><button class="go" data-act="plplay">${pp?'Pause':'Play'}</button><button data-act="plnext">Next</button>${PL.saved.size<TR.length?`<button data-act="plsave" ${PL.busy?'disabled':''}>${PL.busy?'Saving...':'Save all for offline (12 MB)'}</button>`:''}</div><ul>${TR.map(([k,n,f],i)=>`<li><span>${i===PL.i&&pp?'<b>Now: </b>':''}${esc(n)} <span class="soft small">${f}${PL.saved.has(k)?' · saved':''}</span></span><button data-act="plone" data-i="${i}" style="min-height:36px">Play</button></li>`).join('')}</ul><p class="small soft" style="margin:0">Music by Kevin MacLeod (incompetech.com), licensed CC BY 4.0.</p>
+function playT(i){if(!MU2.list.length)return;MUSIC.stop();PL.el.pause();route2(MU2.el);MU2.i=(i+MU2.list.length)%MU2.list.length;MU2.el.src=MU2.list[MU2.i].url;MU2.el.play().catch(()=>toast('Tap play again to start the music'));drawMusic()}
+function musicHTML(){const p=!MU2.el.paused,pp=!PL.el.paused;return `<div class="mus"><b>Workout tracks</b><p class="small soft" style="margin:0">${PL.saved.size}/${TR.length} saved on this phone. Saved tracks play with no signal.</p><div class="row"><button class="go" data-act="plplay">${pp?'Pause':'Play'}</button><button data-act="plnext">Next</button>${PL.saved.size<TR.length?`<button data-act="plsave" ${PL.busy?'disabled':''}>${PL.busy?'Saving '+esc(PL.now)+' <span id="plPc">'+(PL.pc||0)+'%</span>':'Save for offline ('+(TR.length-PL.saved.size)+' left, about 1 MB each)'}</button>`:''}</div><ul>${TR.map(([k,n,f],i)=>`<li><span>${i===PL.i&&pp?'<b>Now: </b>':''}${esc(n)} <span class="soft small">${f}${PL.saved.has(k)?' · saved':''}</span></span><button data-act="plone" data-i="${i}" style="min-height:36px">Play</button></li>`).join('')}</ul><p class="small soft" style="margin:0">Music by Kevin MacLeod (incompetech.com), licensed CC BY 4.0.</p>
 <b style="margin-top:8px">Built-in music</b><p class="small soft" style="margin:0">Made on the phone as it plays. No files, no internet.</p><div class="row">${Object.entries(MUSIC.STY).map(([k,s])=>`<button data-act="bm" data-v="${k}" class="${MUSIC.cur===k?'go':''}" title="${esc(s.d)}">${s.n}</button>`).join('')}${MUSIC.cur?'<button data-act="bmstop">Stop</button>':''}</div><label class="row small">Volume <input type="range" id="bmVol" min="0" max="1" step="0.05" value="${MUSIC.vol}" style="flex:1;min-height:0"></label>
 <b style="margin-top:8px">Your songs</b><p class="small soft" style="margin:0">Songs from this phone stay saved in the app and play offline.</p><div class="row"><label class="btn go">Add songs<input type="file" accept="audio/*" multiple data-act="addm" style="display:none"></label><button data-act="mplay" ${MU2.list.length?'':'disabled'}>${p?'Pause':'Play'}</button><button data-act="mnext" ${MU2.list.length>1?'':'disabled'}>Next</button></div>${MU2.list.length?`<ul>${MU2.list.map((t,i)=>`<li><span>${i===MU2.i&&p?'<b>Now: </b>':''}${esc(t.name)}</span><button data-act="mdel" data-i="${i}" style="min-height:36px">Remove</button></li>`).join('')}</ul>`:''}</div>`}
 function drawMusic(){const b=$('musBox');if(b)b.innerHTML=musicHTML();drawMini()}
@@ -426,6 +450,7 @@ function renderSettings(){const c=C(),sv=$('setV');if(sv.contains(document.activ
 <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${[['name','Test name','text',''],['date','Test date','date',''],['pu','Push-ups in 2 min','number',''],['cr','Crunches in 2 min','number',''],['pull','Pull-ups','number',''],['run','2 miles (mm:ss)','text','mm:ss']].map(([k,l,t,ph])=>`<label class="small"><b>${l}</b><br><input type="${t}" data-g="${k}" value="${esc(k==='run'?(G().run?mmss(G().run):''):(G()[k]??''))}" placeholder="${ph}" ${t==='number'?'inputmode="numeric"':''} style="width:100%"></label>`).join('')}</div><div class="row" style="margin-top:10px"><button class="go" data-act="gsave">Save goals</button></div></div>
 <div class="card pad"><h3>Coach</h3>
 <label class="row small blk"><input type="checkbox" id="setVoice" ${ST.voice!==false?'checked':''} class="cb"> <b>Voice coach</b> (moves, rests, time left)</label>
+<div class="row" style="margin:8px 0"><button data-act="sndtest">Test voice and beeps</button></div><p class="small soft" style="margin:0">No sound? Turn the volume up. The app plays even with the silent switch on, after you tap once.</p>
 <label class="row small blk"><input type="checkbox" id="sCoachv" ${c.coachv!==false?'checked':''} class="cb"> Coach reads the steps of each new move</label>
 <label class="small blk"><b>Voice speed</b></label><div class="row">${[[.85,'Slow'],[1,'Normal'],[1.15,'Fast']].map(([v,n])=>`<button data-act="cfg" data-f="vrate" data-v="${v}" class="${c.vrate===v?'go':''}">${n}</button>`).join('')}</div>
 <label class="row small blk"><input type="checkbox" id="sBeeps" ${c.beeps?'checked':''} class="cb"> Countdown beeps</label>
@@ -436,7 +461,7 @@ function renderSettings(){const c=C(),sv=$('setV');if(sv.contains(document.activ
 <label class="small blk"><b>GitHub key</b> for your private pt-log repository</label><input type="password" id="setTok" value="${ST.tok?'saved':''}" placeholder="github_pat_..." autocomplete="off" style="width:100%">
 <div class="row" style="margin-top:10px"><button class="go" data-act="setsave">Save</button><button data-act="syncnow">Back up now</button><button data-act="syncnow">Get my log from GitHub</button></div>
 <p class="small soft">The key stays on this phone only. Your log saves on the phone the moment you tap, with or without signal, and copies to GitHub whenever there is signal. If you ever delete the app, add the key again and tap "Get my log from GitHub".</p></div>
-<div class="card pad"><h3>Copy or restore by hand</h3><p class="small">Copy all data, then paste it into another copy of the app and tap Restore. Sessions are merged, nothing is lost.</p><div class="row"><button data-act="bk">Copy all data</button></div><textarea id="bkT" placeholder="Paste backup text here" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button data-act="rs">Restore</button></div><p class="small soft">App version 10 Dec v3.1.</p></div></div>`}
+<div class="card pad"><h3>Copy or restore by hand</h3><p class="small">Copy all data, then paste it into another copy of the app and tap Restore. Sessions are merged, nothing is lost.</p><div class="row"><button data-act="bk">Copy all data</button></div><textarea id="bkT" placeholder="Paste backup text here" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button data-act="rs">Restore</button></div><p class="small soft">App version 10 Dec v3.2.</p></div></div>`}
 
 /* ---------- events ---------- */
 const plnSave=(day,i,patch)=>{const c=C();if(String(i).startsWith('a')){const j=+String(i).slice(1),arr=c.add[day]||[];if(patch.off)arr.splice(j,1);else arr[j]={...arr[j],...patch};c.add[day]=arr}else{c.ov[day]=c.ov[day]||{};c.ov[day][i]={...(c.ov[day][i]||{}),...patch}}save();ST.pend.push('cfg');sync()};
@@ -449,9 +474,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
  else if(a==='light'){ac();const v=b.dataset.v;W.light=v;if(v==='red'){W.day='min';W.i=0;W.ex={};W.sd={};say('Red day. Fifteen minutes, then rest.')}else say(v==='green'?'Green. Train as planned.':v==='yellow'?'Yellow. One set fewer today.':'Loui day. Just five minutes. Let\'s start.');putLive();drawP()}
  else if(a==='lgo'){W.cp=0;W.lk=1;W.i++;drawP()}
  else if(a==='lstop'){W.cp=0;W.i=SS().length;drawP()}
- else if(a==='next'){const s=SS();if(W.light==='loui'&&!W.lk&&W.i===1&&s.length>3){W.cp=1;drawP();return}W.i++;drawP()}
- else if(a==='prev'){W.i=Math.max(0,W.i-1);drawP()}
+ else if(a==='next'){tsKill();const s=SS();if(W.light==='loui'&&!W.lk&&W.i===1&&s.length>3){W.cp=1;drawP();return}W.i++;drawP()}
+ else if(a==='prev'){tsKill();W.i=Math.max(0,W.i-1);drawP()}
  else if(a==='up'||a==='dn'){const st=SS()[W.i],i=+b.dataset.i;W.ex[st.k][i]=Math.max(0,(+W.ex[st.k][i]||0)+(a==='up'?1:-1));b.parentNode.querySelector('input').value=W.ex[st.k][i];putLive()}
+ else if(a==='sndtest'){ac();beep(660,.15);setTimeout(()=>beep(990,.3),300);setTimeout(()=>{if(ST.voice===false){toast('Voice coach is off. Tick it above.');return}if(!window.speechSynthesis){toast('This phone gives the app no voice.');return}say('Coach voice is working. Let us train.')},700)}
+ else if(a==='tsgo'){ac();tsStart(+b.dataset.i)}
+ else if(a==='tsstop'){tsEnd(true)}
  else if(a==='tick'){const st=SS()[W.i],i=+b.dataset.i;ac();W.sd[st.k][i]=!W.sd[st.k][i];b.closest('.set').classList.toggle('done',W.sd[st.k][i]);b.textContent=W.sd[st.k][i]?'Done':'Log set';putLive();
   if(W.sd[st.k][i]){const left=W.ex[st.k].filter((_,j)=>!W.sd[st.k][j]).length;if(left)restOn(st.rest,'Set '+(i+2)+' next');else{toast('All sets logged. Tap Next.');say('All sets done. Tap next when ready')}}}
  else if(a==='addset'){const st=SS()[W.i];W.ex[st.k].push(W.ex[st.k][W.ex[st.k].length-1]||st.lo);drawP()}
